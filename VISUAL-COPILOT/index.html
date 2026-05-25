@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Angry Birds - 6 Niveles Completo (PC & Móvil)</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #1a1a1a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+            flex-direction: column;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            max-width: 900px;
+            max-height: 500px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 10px;
+        }
+        canvas {
+            border: 3px solid #fff;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+            width: 100%;
+            height: auto;
+            aspect-ratio: 2 / 1;
+        }
+        .info-overlay {
+            position: absolute;
+            top: 25px;
+            right: 25px;
+            background-color: rgba(0, 0, 0, 0.4);
+            padding: 8px 15px;
+            border-radius: 6px;
+            pointer-events: none;
+            text-align: right;
+            text-shadow: 1px 1px 2px rgba(0,0,0,0.8);
+            font-size: clamp(12px, 3.5vw, 16px);
+            color: white;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <div class="info-overlay">¡Arrastra y lanza el pájaro!</div>
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// --- AUDIO CONFIG ---
+const audioPista = new Audio("./AUDIOS/audioPista.mp4");
+audioPista.loop = true;
+audioPista.volume = 0.1; 
+
+const audioLogrado = new Audio("./AUDIOS/logrado.mp4");
+audioLogrado.volume = 0.7; 
+
+let musicaIniciada = false;
+
+function activarAudioAutomatico() {
+    if (!musicaIniciada) {
+        audioPista.play().then(() => {
+            musicaIniciada = true;
+            window.removeEventListener("mousemove", activarAudioAutomatico);
+            window.removeEventListener("touchstart", activarAudioAutomatico);
+        }).catch(e => console.log("Esperando interacción..."));
+    }
+}
+
+window.addEventListener("mousemove", activarAudioAutomatico);
+window.addEventListener("touchstart", activarAudioAutomatico);
+
+// Resolución lógica interna
+const BASE_WIDTH = 800;
+const BASE_HEIGHT = 400;
+canvas.width = BASE_WIDTH;
+canvas.height = BASE_HEIGHT;
+
+const gravity = 0.2;
+const groundY = 350;
+const slingX = 140;
+const slingY = 240;
+
+// Variables de juego básicas
+let bird = { 
+    x: slingX, y: slingY, radius: 16, 
+    vx: 0, vy: 0, 
+    isDragging: false, isFlying: false,
+    habilidadDisponible: false 
+};
+let birdTrail = []; 
+let particles = []; 
+let cambiandoDeNivel = false;
+
+// Variables de control de vidas
+let vidas = 3;
+let gameOver = false;
+
+// --- CONFIGURACIÓN DE LOS 6 NIVELES ---
+let nivelActual = 0;
+const niveles = [
+    {
+        nombre: "Nivel 1: El Debut",
+        cieloColor1: "#4ea8de", cieloColor2: "#90e0ef",
+        target: { x: 620, y: 260, width: 45, height: 90, alive: true }
+    },
+    {
+        nombre: "Nivel 2: Caja Alta y Lejana",
+        cieloColor1: "#f77f00", cieloColor2: "#fcbf49",
+        target: { x: 680, y: 190, width: 40, height: 160, alive: true }
+    },
+    {
+        nombre: "Nivel 3: El Bloque Enano",
+        cieloColor1: "#38b000", cieloColor2: "#ccff33",
+        target: { x: 550, y: 310, width: 40, height: 40, alive: true }
+    },
+    {
+        nombre: "Nivel 4: El Muro de Contención",
+        cieloColor1: "#7209b7", cieloColor2: "#b5179e",
+        target: { x: 600, y: 150, width: 25, height: 200, alive: true }
+    },
+    {
+        nombre: "Nivel 5: El Búnker Lejano",
+        cieloColor1: "#150050", cieloColor2: "#3f0071",
+        target: { x: 730, y: 290, width: 50, height: 60, alive: true }
+    },
+    {
+        nombre: "Nivel 6: El Olimpo Final",
+        cieloColor1: "#03001e", cieloColor2: "#7303c0",
+        target: { x: 650, y: 70, width: 45, height: 45, alive: true }
+    }
+];
+
+let target = { ...niveles[nivelActual].target };
+
+function actualizarTextoPantalla() {
+    if (!gameOver) {
+        document.querySelector(".info-overlay").innerText = niveles[nivelActual].nombre;
+    }
+}
+actualizarTextoPantalla();
+
+function siguienteNivel() {
+    nivelActual++;
+    if (nivelActual < niveles.length) {
+        target = { ...niveles[nivelActual].target };
+        vidas = 3; 
+        resetearPajaro();
+        cambiandoDeNivel = false;
+        actualizarTextoPantalla();
+    } else {
+        document.querySelector(".info-overlay").innerText = "🏆 ¡VICTORIA TOTAL EN LOS 6 NIVELES!";
+        canvas.addEventListener("click", reiniciarJuegoCompleto, { once: true });
+        canvas.addEventListener("touchstart", reiniciarJuegoCompleto, { once: true });
+    }
+}
+
+function reiniciarNivelActual() {
+    target = { ...niveles[nivelActual].target };
+    vidas = 3;
+    gameOver = false;
+    resetearPajaro();
+    cambiandoDeNivel = false;
+    actualizarTextoPantalla();
+}
+
+function reiniciarJuegoCompleto() {
+    nivelActual = 0;
+    target = { ...niveles[nivelActual].target };
+    vidas = 3;
+    gameOver = false;
+    resetearPajaro();
+    cambiandoDeNivel = false;
+    actualizarTextoPantalla();
+}
+
+function resetearPajaro() {
+    bird.x = slingX;
+    bird.y = slingY;
+    bird.vx = 0;
+    bird.vy = 0;
+    bird.isFlying = false;
+    bird.habilidadDisponible = false; 
+    birdTrail = [];
+}
+
+function crearParticulas(x, y, esHabilidad = false) {
+    const cantidad = esHabilidad ? 20 : 15;
+    for (let i = 0; i < cantidad; i++) {
+        particles.push({
+            x: x,
+            y: y,
+            size: esHabilidad ? Math.random() * 4 + 2 : Math.random() * 6 + 4,
+            vx: (Math.random() - 0.5) * (esHabilidad ? 12 : 8),
+            vy: (Math.random() - 0.5) * (esHabilidad ? 12 : 8),
+            alpha: 1,
+            color: esHabilidad ? `rgba(0, 212, 255, ` : `rgba(188, 108, 37, `
+        });
+    }
+}
+
+// --- NUEVA FUNCIÓN UNIFICADA PARA RATÓN Y TOUCH MÓVIL ---
+function obtenerPosicion(e) {
+    const rect = canvas.getBoundingClientRect();
+    let clienteX, clienteY;
+    
+    if (e.touches && e.touches.length > 0) {
+        clienteX = e.touches[0].clientX;
+        clienteY = e.touches[0].clientY;
+    } else {
+        clienteX = e.clientX;
+        clienteY = e.clientY;
+    }
+
+    return {
+        x: ((clienteX - rect.left) / rect.width) * BASE_WIDTH,
+        y: ((clienteY - rect.top) / rect.height) * BASE_HEIGHT
+    };
+}
+
+function isMouseOnBird(pos) {
+    let dx = pos.x - bird.x;
+    let dy = pos.y - bird.y;
+    return Math.sqrt(dx * dx + dy * dy) < bird.radius + 25; // Radio aumentado un poco para que sea más fácil de agarrar con el dedo
+}
+
+// --- MANEJADORES DE ENTRADA UNIFICADOS ---
+function iniciarAccion(e) {
+    activarAudioAutomatico();
+    
+    if (gameOver) {
+        reiniciarNivelActual();
+        return;
+    }
+
+    if (bird.isFlying && bird.habilidadDisponible && !cambiandoDeNivel) {
+        bird.vx *= 2.4; 
+        bird.vy = -5.5; 
+        bird.habilidadDisponible = false; 
+        crearParticulas(bird.x, bird.y, true); 
+        return;
+    }
+
+    if (cambiandoDeNivel) return; 
+    const pos = obtenerPosicion(e);
+    if (!bird.isFlying && isMouseOnBird(pos)) {
+        bird.isDragging = true;
+        birdTrail = [];
+    }
+}
+
+function moverAccion(e) {
+    if (!bird.isDragging || gameOver) return;
+    // Previene el scroll de la pantalla en móviles mientras juegas
+    if (e.cancelable) e.preventDefault();
+
+    const pos = obtenerPosicion(e);
+    let dx = pos.x - slingX;
+    let dy = pos.y - slingY;
+    let distance = Math.sqrt(dx * dx + dy * dy);
+    
+    const maxDrag = 75;
+    if (distance < maxDrag) {
+        bird.x = pos.x; bird.y = pos.y;
+    } else {
+        let angle = Math.atan2(dy, dx);
+        bird.x = slingX + Math.cos(angle) * maxDrag;
+        bird.y = slingY + Math.sin(angle) * maxDrag;
+    }
+}
+
+function finalizarAccion() {
+    if (bird.isDragging) {
+        bird.isDragging = false;
+        bird.isFlying = true;
+        bird.habilidadDisponible = true; 
+        bird.vx = (slingX - bird.x) * 0.14;
+        bird.vy = (slingY - bird.y) * 0.14;
+        vidas--;
+    }
+}
+
+// Eventos de PC
+canvas.addEventListener("mousedown", iniciarAccion);
+window.addEventListener("mousemove", moverAccion);
+window.addEventListener("mouseup", finalizarAccion);
+
+// Eventos de Celular (Touch)
+canvas.addEventListener("touchstart", (e) => { e.preventDefault(); iniciarAccion(e); }, { passive: false });
+window.addEventListener("touchmove", moverAccion, { passive: false });
+window.addEventListener("touchend", finalizarAccion);
+
+
+function checkCollision() {
+    if (!target.alive) return;
+    let closestX = Math.max(target.x, Math.min(bird.x, target.x + target.width));
+    let closestY = Math.max(target.y, Math.min(bird.y, target.y + target.height));
+    let dx = bird.x - closestX;
+    let dy = bird.y - closestY;
+    
+    if (Math.sqrt(dx * dx + dy * dy) < bird.radius) {
+        target.alive = false;
+        audioLogrado.play().catch(e => console.log(e));
+        crearParticulas(target.x + target.width/2, target.y + target.height/2, false); 
+        cambiandoDeNivel = true;
+        setTimeout(siguienteNivel, 2000); 
+    }
+}
+
+function gameLoop() {
+    let gradient = ctx.createLinearGradient(0, 0, 0, BASE_HEIGHT);
+    gradient.addColorStop(0, niveles[nivelActual] ? niveles[nivelActual].cieloColor1 : "#4ea8de");
+    gradient.addColorStop(1, niveles[nivelActual] ? niveles[nivelActual].cieloColor2 : "#90e0ef");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, BASE_WIDTH, BASE_HEIGHT);
+
+    if (nivelActual === 5 && target.alive) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.15)";
+        ctx.fillRect(target.x - 10, target.y + target.height, target.width + 20, groundY - (target.y + target.height));
+    }
+
+    // Sombras
+    ctx.fillStyle = "rgba(0, 0, 0, 0.15)";
+    ctx.beginPath();
+    ctx.ellipse(bird.x, groundY + 2, bird.radius * 1.2, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (target.alive) {
+        ctx.beginPath();
+        ctx.ellipse(target.x + target.width/2, groundY + 2, target.width * 0.7, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Suelo
+    ctx.fillStyle = "#4caf50"; ctx.fillRect(0, groundY, BASE_WIDTH, 12);
+    ctx.fillStyle = "#8b5a2b"; ctx.fillRect(0, groundY + 12, BASE_WIDTH, BASE_HEIGHT - groundY - 12);
+
+    // Humo del pájaro
+    if (bird.isFlying && Math.abs(bird.vx) > 0.5) {
+        birdTrail.push({ 
+            x: bird.x, 
+            y: bird.y, 
+            alpha: 1, 
+            color: bird.habilidadDisponible ? "255, 255, 255" : "0, 212, 255" 
+        });
+    }
+    for (let i = 0; i < birdTrail.length; i++) {
+        let t = birdTrail[i];
+        ctx.fillStyle = `rgba(${t.color}, ${t.alpha})`;
+        ctx.beginPath(); ctx.arc(t.x, t.y, t.color === "255, 255, 255" ? 4 : 6, 0, Math.PI * 2); ctx.fill();
+        t.alpha -= 0.02;
+    }
+    birdTrail = birdTrail.filter(t => t.alpha > 0);
+
+    // Tirachinas
+    ctx.strokeStyle = "#5c3a21"; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(slingX, groundY); ctx.lineTo(slingX, slingY); ctx.stroke();
+
+    if (bird.isDragging) {
+        ctx.strokeStyle = "#362213"; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(slingX, slingY); ctx.lineTo(bird.x, bird.y); ctx.stroke();
+    }
+
+    // Física
+    if (bird.isFlying && !gameOver) {
+        bird.vy += gravity; bird.x += bird.vx; bird.y += bird.vy;
+        if (bird.y + bird.radius >= groundY) {
+            bird.y = groundY - bird.radius; bird.vx *= 0.65; bird.vy = 0;
+            bird.habilidadDisponible = false; 
+            
+            if (Math.abs(bird.vx) < 0.2 && !cambiandoDeNivel) {
+                if (vidas <= 0 && target.alive) {
+                    gameOver = true;
+                    document.querySelector(".info-overlay").innerText = "❌ REINTENTAR (Toca la pantalla)";
+                } else {
+                    setTimeout(resetearPajaro, 600);
+                }
+            }
+        }
+        checkCollision();
+    }
+
+    // Dibujar Caja o Carteles de victoria
+    if (target.alive) {
+        ctx.fillStyle = "#dda15e"; ctx.fillRect(target.x, target.y, target.width, target.height);
+        ctx.strokeStyle = "#bc6c25"; ctx.lineWidth = 3; ctx.strokeRect(target.x, target.y, target.width, target.height);
+        ctx.fillStyle = "#000"; ctx.fillRect(target.x + (target.width * 0.25), target.y + (target.height * 0.2), 6, 6); ctx.fillRect(target.x + (target.width * 0.6), target.y + (target.height * 0.2), 6, 6);
+    } else if (nivelActual === niveles.length - 1) {
+        ctx.fillStyle = "#fff"; ctx.font = "bold 32px Arial"; ctx.textAlign = "center";
+        ctx.shadowColor = "black"; ctx.shadowBlur = 6;
+        ctx.fillText("¡CAMPEÓN DE LA COPA! 🏆", BASE_WIDTH / 2, 160);
+        ctx.shadowBlur = 0; 
+    } else {
+        ctx.fillStyle = "#1b4332"; ctx.font = "bold 32px Arial"; ctx.textAlign = "center";
+        ctx.fillText("¡BUEN TIRO! ✨", BASE_WIDTH / 2, 160);
+    }
+
+    // Si es Game Over
+    if (gameOver) {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+        ctx.fillRect(0, 0, BASE_WIDTH, BASE_HEIGHT);
+        ctx.fillStyle = "#ff4d4d"; ctx.font = "bold 40px Arial"; ctx.textAlign = "center";
+        ctx.fillText("GAME OVER", BASE_WIDTH / 2, 180);
+        ctx.fillStyle = "#fff"; ctx.font = "18px Arial";
+        ctx.fillText("Toca la pantalla para volver a intentar este nivel", BASE_WIDTH / 2, 220);
+    }
+
+    // Partículas
+    for (let i = 0; i < particles.length; i++) {
+        let p = particles[i];
+        p.vy += gravity; p.x += p.vx; p.y += p.vy; p.alpha -= 0.02;
+        ctx.fillStyle = `${p.color}${p.alpha})`;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+    }
+    particles = particles.filter(p => p.alpha > 0);
+
+    // Pájaro
+    if (!gameOver || bird.isFlying) {
+        ctx.fillStyle = bird.habilidadDisponible ? "#ffbe0b" : "#e63946"; 
+        ctx.beginPath(); ctx.arc(bird.x, bird.y, bird.radius, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = bird.habilidadDisponible ? "#d90429" : "#9b2226"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = "#ffb703"; ctx.beginPath();
+        ctx.moveTo(bird.x + bird.radius - 2, bird.y - 5); ctx.lineTo(bird.x + bird.radius + 12, bird.y); ctx.lineTo(bird.x + bird.radius - 2, bird.y + 5);
+        ctx.fill();
+    }
+
+    // INTERFAZ DE VIDAS y Tip de Habilidad
+    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+    ctx.fillRect(25, 25, 140, 36);
+    ctx.fillStyle = "#fff";
+    ctx.font = "bold 15px Arial";
+    ctx.textAlign = "left";
+    ctx.fillText(`Pájaros: ${vidas} 🔴`, 35, 48);
+
+    if (bird.isFlying && bird.habilidadDisponible) {
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillRect(BASE_WIDTH/2 - 120, BASE_HEIGHT - 40, 240, 30);
+        ctx.fillStyle = "#00d4ff"; ctx.font = "bold 13px Arial"; ctx.textAlign = "center";
+        ctx.fillText("⚡ ¡Toca la pantalla para usar el TURBO! ⚡", BASE_WIDTH/2, BASE_HEIGHT - 20);
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
